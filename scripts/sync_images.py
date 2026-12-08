@@ -93,6 +93,8 @@ def main():
         if f.endswith(".jpg") and f[:-4] not in ids:
             os.remove(os.path.join(OUT, f)); borradas += 1
     print(f"modelos={len(stock['items'])} fotos={len(ids)} nuevas={nuevas} borradas={borradas}")
+    tallas = {t: sum(t in v["t"] for v in stock["items"].values()) for t in ["S", "M", "L", "XL"]}
+    print("por talla:", tallas)
 
 if __name__ == "__main__":
     sys.exit(main())
