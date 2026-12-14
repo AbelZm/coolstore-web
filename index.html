@@ -215,6 +215,12 @@ input,textarea{width:100%;font:16px Montserrat;padding:12px;border:1px solid #3a
 .soldmsg{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;border:1px solid #e0b4a8;background:#fbefeb;color:#7a2e1c;border-radius:12px;padding:14px 16px;margin:0 0 16px}.soldmsg b{font-size:16px}.soldmsg span{flex:1 1 260px;font-size:14px}
 .card.sold .ph img{filter:grayscale(.7);opacity:.6}.card.sold .badge{background:#b3261e;color:#fff}
 .shome.sold .spics img{filter:grayscale(.7);opacity:.6}
+.search{position:relative;max-width:520px;margin:0 0 8px}
+.search svg{position:absolute;left:14px;top:50%;width:20px;height:20px;transform:translateY(-50%);color:#77736a}
+.search input{width:100%;box-sizing:border-box;height:52px;border:1.5px solid #cfcabd;border-radius:28px;padding:0 46px;font:500 16px Inter,system-ui,sans-serif;background:#fff;color:#111;outline:none}
+.search input:focus{border-color:var(--ink)}
+.search button{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;border-radius:50%;background:#eee;font-size:20px;cursor:pointer}
+.qinfo{min-height:20px;margin:0 0 12px;font-size:14px;color:#55524b}.qinfo a,.qinfo button{color:var(--ink);font-weight:700;text-decoration:underline;background:none;border:0;padding:0;cursor:pointer;font-size:14px}
 </style>
 </head>
 <body>
@@ -298,6 +304,12 @@ input,textarea{width:100%;font:16px Montserrat;padding:12px;border:1px solid #3a
     <div><p class="rule">CATÁLOGO</p><h2 class="disp">Todos los modelos</h2></div>
     <p class="lead" style="margin:0;max-width:44ch">Cada modelo muestra solo las tallas que tenemos en stock. Elige qué buscas y filtra por tu talla.</p>
   </div>
+  <div class="search" role="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Busca un modelo: 01, 25 XL, short 03…" aria-label="Buscar modelo por número o talla">
+    <button id="qx" type="button" aria-label="Borrar búsqueda" hidden>×</button>
+  </div>
+  <p class="qinfo" id="qinfo" aria-live="polite"></p>
   <div class="ptype" id="ptype" role="tablist" aria-label="¿Qué quieres buscar?">
     <button role="tab" data-type="polos" aria-selected="true">Polos</button>
     <button role="tab" data-type="shorts" aria-selected="false">Shorts</button>
@@ -554,23 +566,53 @@ function renderShorts(){
   $("#shtitle").innerHTML=so?"Shorts <em>agotados</em>":"Llegaron los <em>shorts</em>";
   $("#shlead").textContent=so?"Se vendieron todos. Pronto llegan nuevos modelos: escríbenos y te avisamos.":"Combínalos con tu polo favorito. Tallas S a XL.";
   $("#shwa").dataset.wa=so?"shortsAviso":"shorts";$("#shwa").textContent=so?"Avísame cuando lleguen":"Preguntar por WhatsApp";
-  $("#scat").innerHTML=SH.map(hcard).join("");wire($("#scat"));
+  $("#scat").innerHTML=SH.filter(qmatch).map(hcard).join("");wire($("#scat"));qinfo();
   $("#shome").innerHTML=SH.slice(0,3).map(p=>`<a href="#catalogo" data-go="shorts" aria-label="${hm(p.n)}"><img loading="lazy" data-id="${p.id}" data-w="400" src="${th(p.id,400)}" alt="${hm(p.n)}"></a>`).join("");wire($("#shome"));
 }
 let filter="all",shown=96;
 function setType(t){
   document.querySelectorAll("#ptype button").forEach(b=>b.setAttribute("aria-selected",b.dataset.type===t));
-  $("#vshorts").hidden=t!=="shorts";$("#vpolos").hidden=t==="shorts";track("catalog_type",{type:t});
+  $("#vshorts").hidden=t!=="shorts";$("#vpolos").hidden=t==="shorts";track("catalog_type",{type:t});qinfo();
 }
+let qt;
+function runQ(){
+  const v=$("#q").value;Q=parseQ(v);$("#qx").hidden=!v;shown=96;
+  if(Q&&Q.short&&!Q.polo)setType("shorts");
+  else if(Q&&P.some(qmatch))setType("polos");
+  else if(Q&&SH.some(qmatch))setType("shorts");
+  renderCat();renderShorts();
+}
+$("#q").addEventListener("input",()=>{clearTimeout(qt);qt=setTimeout(()=>{runQ();if(Q)track("search",{q:$("#q").value})},150)});
+$("#q").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#q").blur()}});
+$("#qx").onclick=()=>{$("#q").value="";runQ();$("#q").focus()};
 $("#ptype").addEventListener("click",e=>{const b=e.target.closest("[data-type]");if(b)setType(b.dataset.type)});
 document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g)setType(g.dataset.go)});
 if(/shorts/i.test(location.hash))setType("shorts");
 function renderFeat(){$("#feat").innerHTML=full.slice(0,8).map(card).join("");wire($("#feat"))}
+/* ===== Buscador: número de modelo, talla o referencia ===== */
+let Q=null;
+const STOP=new Set(["modelo","modelos","mod","polo","polos","short","shorts","talla","tallas","de","en","la","el","los","las","y","n","nro","no","num"]);
+function parseQ(v){
+  v=(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();if(!v)return null;
+  const tk=v.replace(/[#°º.,;:/-]+/g," ").split(/\s+/).filter(Boolean),q={nums:[],sizes:[],words:[],short:/\bshorts?\b/.test(v),polo:/\bpolos?\b/.test(v)};
+  tk.forEach(t=>{if(/^\d{1,3}$/.test(t))q.nums.push(+t);else if(["s","m","l","xl"].includes(t))q.sizes.push(t.toUpperCase());else if(!STOP.has(t))q.words.push(t)});
+  return q;
+}
+const qmatch=p=>!Q||((!Q.nums.length||Q.nums.includes(p.n))&&Q.sizes.every(z=>p.t.includes(z))&&Q.words.every(w=>(p.ref||"").toLowerCase().includes(w)||(p.k||"").toLowerCase().includes(w)));
+function qinfo(){
+  const el=$("#qinfo");if(!Q){el.innerHTML="";return}
+  const np=P.filter(qmatch).length,nh=SH.filter(qmatch).length,sh=!$("#vshorts").hidden,n=sh?nh:np,other=sh?np:nh;
+  const what=sh?"short":"polo";
+  el.innerHTML=n?`${n} ${what}${n>1?"s":""} encontrado${n>1?"s":""}${other?` · también hay ${other} en <button type="button" data-go="${sh?"polos":"shorts"}">${sh?"Polos":"Shorts"}</button>`:""}`
+    :other?`No hay ${what}s con esa búsqueda · ver <button type="button" data-go="${sh?"polos":"shorts"}">${other} en ${sh?"Polos":"Shorts"}</button>`
+    :`No encontramos ese modelo en stock. <a href="#" data-wa="catalogo">Pregúntanos por WhatsApp</a>`;
+}
 function renderCat(){
-  const list=P.filter(p=>filter==="all"||(filter==="full"?p.t.length===4:filter==="lim"?p.t.length<4:p.t.includes(filter)));
+  const list=P.filter(p=>Q||filter==="all"||(filter==="full"?p.t.length===4:filter==="lim"?p.t.length<4:p.t.includes(filter))).filter(qmatch);
   $("#cat").innerHTML=list.slice(0,shown).map(card).join("");wire($("#cat"));
   $("#more").style.display=list.length>shown?"":"none";
   $("#more").textContent=`Ver más modelos (${list.length-shown})`;
+  $("#filters").style.opacity=Q?.45:"";qinfo();
 }
 function rerender(){renderFeat();renderCat();renderShorts();if($("#ovView").classList.contains("on")){const v=$("#pv");v.dataset.h?openHView(+v.dataset.n):openView(+v.dataset.n)}}
 $("#filters").addEventListener("click",e=>{const b=e.target.closest(".f");if(!b)return;filter=b.dataset.f;shown=96;
